@@ -4,7 +4,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { SidecarApp } from 'sidecar_sdk';
-import { resolveDataDir, resolveRustBinary } from '../../bin/launch-mcp.mjs';
+import { resolveDataDir, resolveRustBinary } from '../../bin/paths.mjs';
 import { getDevToolsPortFile, startNativeOverviewIntegration } from './native-overview.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));

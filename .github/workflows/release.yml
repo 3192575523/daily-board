@@ -57,7 +57,7 @@ jobs:
           mkdir -p "$STAGE/bin" "$STAGE/assets" "$STAGE/skills/daily-tasks" "$STAGE/sidecars/daily-board"
           cp plugin.json mcp_config.json README.md CHANGELOG.md LICENSE "$STAGE/"
           cp assets/logo.png assets/banner.png "$STAGE/assets/"
-          cp bin/launch-mcp.mjs bin/README.md "$STAGE/bin/"
+          cp bin/launch-mcp.mjs bin/paths.mjs bin/README.md "$STAGE/bin/"
           cp "rust/target/${{ matrix.target }}/release/daily-board" "$STAGE/bin/daily-board-${{ matrix.tag }}"
           chmod +x "$STAGE/bin/daily-board-${{ matrix.tag }}"
           cp skills/daily-tasks/SKILL.md "$STAGE/skills/daily-tasks/"
@@ -74,7 +74,7 @@ jobs:
           New-Item -ItemType Directory -Force "$stage\bin","$stage\assets","$stage\skills\daily-tasks","$stage\sidecars\daily-board","artifacts" | Out-Null
           Copy-Item plugin.json,mcp_config.json,README.md,CHANGELOG.md,LICENSE "$stage\"
           Copy-Item assets\logo.png,assets\banner.png "$stage\assets\"
-          Copy-Item bin\launch-mcp.mjs,bin\README.md "$stage\bin\"
+          Copy-Item bin\launch-mcp.mjs,bin\paths.mjs,bin\README.md "$stage\bin\"
           Copy-Item "rust\target\${{ matrix.target }}\release\daily-board.exe" "$stage\bin\daily-board-${{ matrix.tag }}.exe"
           Copy-Item skills\daily-tasks\SKILL.md "$stage\skills\daily-tasks\"
           Copy-Item sidecars\daily-board\* "$stage\sidecars\daily-board\"

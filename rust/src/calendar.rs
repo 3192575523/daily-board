@@ -443,7 +443,8 @@ impl CalendarClient {
 }
 
 fn parse_oauth_client(raw: &str) -> Result<(String, String), String> {
-    let parsed: ClientSecretWrapper = serde_json::from_str(raw)
+    let clean = raw.trim_start_matches('\u{feff}').trim();
+    let parsed: ClientSecretWrapper = serde_json::from_str(clean)
         .map_err(|_| "client_secret.json 格式无效，请粘贴完整的 Google Desktop OAuth JSON".to_string())?;
     let inner = parsed
         .installed

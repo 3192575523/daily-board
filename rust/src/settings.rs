@@ -22,7 +22,7 @@ impl BoardSettings {
         let path = Self::settings_path(data_dir);
         fs::read_to_string(path)
             .ok()
-            .and_then(|raw| serde_json::from_str::<Self>(&raw).ok())
+            .and_then(|raw| serde_json::from_str::<Self>(raw.trim_start_matches('\u{feff}')).ok())
             .unwrap_or_default()
     }
 
