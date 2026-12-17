@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export const INJECTED_SCRIPT_VERSION = '0.3.0';
+export const INJECTED_SCRIPT_VERSION = '0.3.1';
 
 export function getDevToolsPortFile() {
   if (process.env.ANTIGRAVITY_CDP_PORT_FILE) return process.env.ANTIGRAVITY_CDP_PORT_FILE;
@@ -158,7 +158,7 @@ export function buildInjectedScript(origin) {
       }, 20000);
       pending.set(id, { resolve, reject, timer });
       try {
-        globalThis.__dailyBoardHost(JSON.stringify({ id, method, ...params }));
+        globalThis.__dailyBoardHost(JSON.stringify({ id, method, params }));
       } catch (e) {
         clearTimeout(timer);
         pending.delete(id);
@@ -775,7 +775,7 @@ export function startNativeOverviewIntegration(handlers) {
 
       let reply;
       try {
-        reply = await handlers.dispatch(req.method, req);
+        reply = await handlers.dispatch(req.method, req.params || {});
       } catch (err) {
         reply = { error: err?.message || String(err) };
       }
