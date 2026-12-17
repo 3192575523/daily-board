@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  rust-test:
+    name: Rust Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+      - name: Run cargo test
+        working-directory: rust
+        run: cargo test -- --nocapture
+
+  node-check:
+    name: Sidecar & Launcher Syntax Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Validate JSON manifests & JS syntax
+        run: |
+          node --check bin/launch-mcp.mjs
+          node --check sidecars/daily-board/main.mjs
+          node --check sidecars/daily-board/native-overview.mjs
+          node -e "
+            const fs = require('node:fs');
+            for (const f of ['plugin.json', 'mcp_config.json', 'sidecars/daily-board/package.json', 'sidecars/daily-board/sidecar.json']) {
+              JSON.parse(fs.readFileSync(f, 'utf8'));
+            }
+            const html = fs.readFileSync('sidecars/daily-board/index.html', 'utf8');
+            const m = html.match(/<script>([\s\S]*?)<\/script>/);
+            if (!m) throw new Error('Missing inline script');
+            new Function(m[1]);
+          "
+          node --input-type=module -e "
+            import { buildInjectedScript } from './sidecars/daily-board/native-overview.mjs';
+            new Function(buildInjectedScript('http://127.0.0.1:9999'));
+          "

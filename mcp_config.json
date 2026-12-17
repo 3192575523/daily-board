@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "daily-board": {
+      "command": "node",
+      "args": [
+        "-e",
+        "Promise.all([import('node:fs'),import('node:os'),import('node:path'),import('node:url')]).then(async ([{default:fs},{default:os},{default:path},{pathToFileURL}])=>{const c=[path.resolve('bin/launch-mcp.mjs'),path.join(os.homedir(),'.gemini','config','plugins','daily-board','bin','launch-mcp.mjs'),path.join(os.homedir(),'.gemini','config','plugins','agy-daily-board','bin','launch-mcp.mjs')];const t=c.find((p)=>fs.existsSync(p));if(!t)throw new Error('daily-board launch-mcp.mjs not found');await import(pathToFileURL(t).href);})"
+      ]
+    }
+  }
+}

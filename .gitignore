@@ -1,0 +1,20 @@
+# Rust build artifacts
+rust/target/
+*.exe
+bin/daily-board-*
+bin/daily-board
+bin/agy-daily-board*
+
+# Node / temporary files
+node_modules/
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+
+# Never commit local credentials, tokens, or user data
+client_secret*.json
+calendar_token.json
+settings.json
+overview-embed.json
+daily/

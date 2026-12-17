@@ -1,0 +1,640 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Daily Board — 今日任务看板</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0f1117;
+      --surface: #171a23;
+      --surface-2: #1e2230;
+      --border: rgba(255, 255, 255, 0.1);
+      --fg: #edf0f7;
+      --muted: #939bb0;
+      --primary: #3b82f6;
+      --primary-soft: rgba(59, 130, 246, 0.16);
+      --green: #34d399;
+      --red: #f87171;
+      --amber: #fbbf24;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 16px;
+      background: var(--bg);
+      color: var(--fg);
+      font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    }
+    .wrap { max-width: 840px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    h1 { margin: 0; font-size: 16px; font-weight: 600; }
+    h2 { margin: 0; font-size: 13px; font-weight: 600; color: var(--fg); }
+    .muted { color: var(--muted); font-size: 12px; }
+    .btn {
+      appearance: none;
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--fg);
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .btn:hover:not(:disabled) { border-color: rgba(255,255,255,0.22); background: #262b3d; }
+    .btn:disabled { opacity: .5; cursor: default; }
+    .btn.primary { background: var(--primary-soft); border-color: rgba(59,130,246,0.45); color: #7bb3ff; }
+    .btn.primary:hover:not(:disabled) { background: rgba(59,130,246,0.25); }
+    .btn.danger { color: var(--red); border-color: rgba(248,113,113,0.3); }
+    .input, select, textarea {
+      padding: 0 10px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--fg);
+      font: inherit;
+      font-size: 12px;
+      outline: none;
+    }
+    .input, select { height: 30px; }
+    textarea { width: 100%; min-height: 76px; padding: 8px 10px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11.5px; }
+    .input:focus, select:focus, textarea:focus { border-color: var(--primary); }
+    .stat-num { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+    .bar { width: 100%; height: 6px; border-radius: 999px; background: rgba(255,255,255,0.08); overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--primary), var(--green)); transition: width .2s ease; }
+
+    .tabs { display: flex; gap: 6px; }
+    .tab {
+      appearance: none; border: 1px solid transparent; background: transparent; color: var(--muted);
+      padding: 3px 9px; border-radius: 999px; font: inherit; font-size: 12px; cursor: pointer;
+    }
+    .tab.active { background: var(--primary-soft); border-color: rgba(59,130,246,0.35); color: #7bb3ff; }
+
+    .task-list { display: flex; flex-direction: column; gap: 6px; }
+    .task-item {
+      display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 8px;
+      background: var(--surface-2); border: 1px solid transparent;
+    }
+    .task-item:hover { border-color: var(--border); }
+    .task-item.done { opacity: .6; }
+    .chk {
+      width: 16px; height: 16px; border-radius: 4px; border: 1.5px solid var(--muted);
+      background: transparent; color: #fff; cursor: pointer; flex-shrink: 0;
+      display: inline-flex; align-items: center; justify-content: center; font-size: 11px;
+    }
+    .task-item.done .chk { background: #22c55e; border-color: #22c55e; }
+    .prio {
+      font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 4px; flex-shrink: 0;
+      background: rgba(255,255,255,0.08); color: var(--muted);
+    }
+    .prio.P0 { background: rgba(248,113,113,0.16); color: var(--red); }
+    .task-title { flex: 1 1 auto; min-width: 0; word-break: break-word; }
+    .task-item.done .task-title { text-decoration: line-through; }
+    .del-btn {
+      appearance: none; border: 0; background: transparent; color: var(--muted);
+      cursor: pointer; padding: 2px 6px; border-radius: 5px; font-size: 12px;
+    }
+    .del-btn:hover { color: var(--red); background: rgba(248,113,113,0.12); }
+
+    .ev-item {
+      display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 8px;
+      background: var(--surface-2);
+    }
+    .ev-time { color: #7bb3ff; font-variant-numeric: tabular-nums; font-size: 12px; min-width: 92px; }
+    .pill {
+      font-size: 11px; padding: 2px 8px; border-radius: 999px;
+      background: rgba(255,255,255,0.08); color: var(--muted);
+    }
+    .pill.ok { background: rgba(52,211,153,0.15); color: var(--green); }
+    .pill.warn { background: rgba(251,191,36,0.15); color: var(--amber); }
+    .banner { font-size: 12px; padding: 6px 10px; border-radius: 7px; }
+    .banner.err { background: rgba(248,113,113,0.12); color: var(--red); }
+    .banner.ok { background: rgba(52,211,153,0.12); color: var(--green); }
+    .switch { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); cursor: pointer; }
+    .field { display: flex; flex-direction: column; gap: 4px; }
+    .field label { font-size: 11.5px; color: var(--muted); }
+    .settings-panel[hidden] { display: none; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    @media (max-width: 600px) { .grid-2 { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <div class="row">
+        <div class="left">
+          <h1>Daily Board</h1>
+          <span id="date-pill" class="pill">--</span>
+        </div>
+        <div class="left">
+          <button class="btn" id="btn-prev">前一天</button>
+          <input type="date" id="date-picker" class="input" />
+          <button class="btn" id="btn-today">今天</button>
+          <button class="btn" id="btn-next">后一天</button>
+          <button class="btn" id="btn-refresh">刷新</button>
+          <button class="btn" id="btn-toggle-settings">设置</button>
+        </div>
+      </div>
+      <div class="row">
+        <div class="left">
+          <span class="stat-num" id="stat-ratio">0 / 0</span>
+          <span class="muted" id="stat-desc">加载中…</span>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="chk-overview" checked />
+          <span id="overview-label">右侧概览嵌入</span>
+        </label>
+      </div>
+      <div class="bar"><div class="bar-fill" id="progress-bar" style="width:0%"></div></div>
+      <div class="muted" id="file-path">数据源：加载中…</div>
+      <div id="feedback"></div>
+    </div>
+
+    <div class="card settings-panel" id="settings-panel" hidden>
+      <div class="row">
+        <h2>偏好设置与 OAuth 凭证</h2>
+        <span id="secret-pill" class="pill">检查凭证中…</span>
+      </div>
+      <div class="field">
+        <label for="set-daily-dir">Markdown / Obsidian 任务目录（留空则使用插件默认目录）</label>
+        <input id="set-daily-dir" class="input" placeholder="例如：D:\Notes\01-Daily 或 ~/Obsidian/01-Daily" />
+      </div>
+      <div class="grid-2">
+        <div class="field">
+          <label for="set-cal-account">日历显示标签（可选，默认 primary）</label>
+          <input id="set-cal-account" class="input" placeholder="primary 或邮箱备注" />
+        </div>
+        <div class="field">
+          <label for="set-proxy-url">网络代理（留空自动探测环境变量 / 7890，填 direct 直连）</label>
+          <input id="set-proxy-url" class="input" placeholder="http://127.0.0.1:7890" />
+        </div>
+      </div>
+      <div class="field">
+        <div class="row">
+          <label for="set-oauth-json">Google Desktop OAuth 凭证 (client_secret.json，仅保存在本机插件数据目录)</label>
+          <label class="btn" style="height:24px;font-size:11px;">
+            选择 .json 文件
+            <input type="file" id="file-oauth-json" accept=".json,application/json" style="display:none;" />
+          </label>
+        </div>
+        <textarea id="set-oauth-json" placeholder="可选：粘贴从 Google Cloud Console 下载的 Desktop client_secret.json 全文（留空则保留现有凭证）"></textarea>
+      </div>
+      <div class="row">
+        <div class="left">
+          <button class="btn primary" id="btn-save-settings">保存设置</button>
+          <button class="btn danger" id="btn-disconnect-cal">断开 Google 日历授权</button>
+        </div>
+        <span class="muted" id="default-dir-hint"></span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row">
+        <h2>待办核销清单</h2>
+        <div class="left">
+          <div class="tabs" id="filter-tabs">
+            <button class="tab active" data-filter="all">全部</button>
+            <button class="tab" data-filter="todo">未完成</button>
+            <button class="tab" data-filter="done">已核销</button>
+          </div>
+          <button class="btn" id="btn-carry">结转昨日未完成</button>
+        </div>
+      </div>
+
+      <div class="row" style="flex-wrap:nowrap;">
+        <select id="new-prio" style="width:74px;">
+          <option value="P1">P1</option>
+          <option value="P0">P0</option>
+        </select>
+        <input id="new-title" class="input" style="flex:1;" placeholder="输入新任务标题，按回车添加到当日 Markdown 清单…" />
+        <button class="btn primary" id="btn-add">添加任务</button>
+      </div>
+
+      <div class="task-list" id="task-list"></div>
+    </div>
+
+    <div class="card">
+      <div class="row">
+        <div class="left">
+          <h2>Google Calendar 今日日程</h2>
+          <span id="cal-pill" class="pill">检测中…</span>
+        </div>
+        <div class="left">
+          <button class="btn primary" id="btn-cal-auth" style="display:none;">授权连接 Google 日历</button>
+          <button class="btn" id="btn-cal-sync">同步谷歌日历</button>
+        </div>
+      </div>
+
+      <div id="cal-events" class="task-list"></div>
+
+      <div class="row" style="margin-top:4px; border-top:1px solid var(--border); padding-top:10px;">
+        <input id="ev-title" class="input" style="flex:1; min-width:160px;" placeholder="新建 Google 日历日程标题…" />
+        <input id="ev-start" class="input" style="width:88px;" placeholder="开始 14:00" />
+        <input id="ev-end" class="input" style="width:88px;" placeholder="结束 15:00" />
+        <button class="btn primary" id="btn-ev-add">写入日历</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      date: '',
+      filter: 'all',
+      day: null,
+      settings: null,
+    };
+
+    async function callApi(apiPath, body = {}) {
+      const fetcher =
+        window.sidecar && typeof window.sidecar.fetch === 'function'
+          ? (p, opts) => window.sidecar.fetch(p, opts)
+          : (p, opts) => fetch(p, opts);
+      const res = await fetcher(apiPath, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = res && typeof res.json === 'function' ? await res.json().catch(() => ({})) : res || {};
+      if (res && typeof res.ok === 'boolean' && !res.ok) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      if (data && data.ok === false) {
+        throw new Error(data.error || '请求失败');
+      }
+      return data;
+    }
+
+    function showFeedback(msg, isError = false) {
+      const el = document.getElementById('feedback');
+      if (!msg) {
+        el.innerHTML = '';
+        return;
+      }
+      el.innerHTML = `<div class="banner ${isError ? 'err' : 'ok'}">${esc(msg)}</div>`;
+      if (!isError) {
+        setTimeout(() => {
+          if (el.textContent === msg) el.innerHTML = '';
+        }, 3000);
+      }
+    }
+
+    function esc(s) {
+      return String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function shiftDate(iso, deltaDays) {
+      const base = iso ? new Date(iso + 'T12:00:00') : new Date();
+      base.setDate(base.getDate() + deltaDays);
+      const y = base.getFullYear();
+      const m = String(base.getMonth() + 1).padStart(2, '0');
+      const d = String(base.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    function renderSettings() {
+      const s = state.settings;
+      if (!s) return;
+      document.getElementById('set-daily-dir').value = s.dailyDir || '';
+      document.getElementById('set-cal-account').value = s.calendarAccount || '';
+      document.getElementById('set-proxy-url').value = s.proxyUrl || '';
+      document.getElementById('default-dir-hint').textContent = `默认目录：${s.defaultDailyDir || ''}`;
+      const pill = document.getElementById('secret-pill');
+      const hasSecret = Boolean(s.calendarAuth?.hasClientSecret);
+      pill.textContent = hasSecret ? '已导入 OAuth 凭证' : '未导入 OAuth 凭证';
+      pill.className = hasSecret ? 'pill ok' : 'pill warn';
+    }
+
+    function render() {
+      const day = state.day;
+      if (!day) return;
+      state.date = day.date;
+      document.getElementById('date-picker').value = day.date;
+      document.getElementById('date-pill').textContent = day.date === day.today ? `${day.date} · 今天` : day.date;
+
+      const stats = day.stats || { total: 0, done: 0, todo: 0, percent: 0 };
+      document.getElementById('stat-ratio').textContent = `${stats.done} / ${stats.total}`;
+      document.getElementById('stat-desc').textContent =
+        stats.total === 0
+          ? '尚未录入任务'
+          : stats.todo === 0
+          ? '今日任务已全部核销完成（100%）'
+          : `还剩 ${stats.todo} 项待核销 · 完成度 ${stats.percent}%`;
+      document.getElementById('progress-bar').style.width = `${stats.percent || 0}%`;
+      document.getElementById('file-path').textContent = `Markdown 双向数据源：${day.filePath || ''}`;
+
+      const tasks = Array.isArray(day.tasks) ? day.tasks : [];
+      const filtered = tasks.filter((t) => {
+        if (state.filter === 'todo') return !t.done;
+        if (state.filter === 'done') return t.done;
+        return true;
+      });
+      const listEl = document.getElementById('task-list');
+      if (filtered.length === 0) {
+        listEl.innerHTML = '<div class="muted" style="padding:8px 2px;">当前筛选下暂无任务</div>';
+      } else {
+        listEl.innerHTML = filtered
+          .map(
+            (t) => `
+          <div class="task-item ${t.done ? 'done' : ''}">
+            <button class="chk" data-toggle="${esc(t.id)}" title="${t.done ? '撤销核销' : '一键核销'}">${t.done ? '✓' : ''}</button>
+            <span class="prio ${esc(t.priority)}">${esc(t.priority)}</span>
+            <span class="task-title">${esc(t.title)}</span>
+            ${t.completedAt ? `<span class="muted">${esc(t.completedAt)}</span>` : ''}
+            <button class="del-btn" data-del="${esc(t.id)}" title="删除任务">删除</button>
+          </div>`
+          )
+          .join('');
+      }
+
+      const cal = day.calendarAuth || { authorized: false, pending: false, hasClientSecret: false, message: '' };
+      const calPill = document.getElementById('cal-pill');
+      const authBtn = document.getElementById('btn-cal-auth');
+      if (cal.authorized) {
+        calPill.textContent = '已直连';
+        calPill.className = 'pill ok';
+        authBtn.style.display = 'none';
+      } else if (cal.pending) {
+        calPill.textContent = '等待浏览器授权…';
+        calPill.className = 'pill warn';
+        authBtn.style.display = 'inline-flex';
+        authBtn.textContent = '等待授权…';
+      } else if (!cal.hasClientSecret) {
+        calPill.textContent = '需先导入 OAuth 凭证';
+        calPill.className = 'pill warn';
+        authBtn.style.display = 'inline-flex';
+        authBtn.textContent = '去设置导入凭证';
+      } else {
+        calPill.textContent = cal.message || '未授权';
+        calPill.className = 'pill warn';
+        authBtn.style.display = 'inline-flex';
+        authBtn.textContent = '授权连接 Google 日历';
+      }
+
+      const evs = Array.isArray(day.events) ? day.events : [];
+      const evEl = document.getElementById('cal-events');
+      if (!evs.length) {
+        evEl.innerHTML = `<div class="muted" style="padding:4px 2px;">${
+          cal.authorized
+            ? '当日暂无 Google 日历日程'
+            : cal.hasClientSecret
+            ? '点击上方「授权连接 Google 日历」完成一次性授权即可同步'
+            : '点右上角「设置」导入 Google Desktop client_secret.json 后即可直连日历'
+        }</div>`;
+      } else {
+        evEl.innerHTML = evs
+          .map(
+            (ev) => `
+          <div class="ev-item">
+            <span class="ev-time">${esc(ev.timeRange)}</span>
+            <span>${esc(ev.summary)}</span>
+          </div>`
+          )
+          .join('');
+      }
+    }
+
+    async function loadDay(date = state.date, silent = false) {
+      try {
+        const res = await callApi('/api/day', date ? { date } : {});
+        state.day = res.day;
+        render();
+      } catch (err) {
+        if (!silent) showFeedback(err.message, true);
+      }
+    }
+
+    async function loadSettings() {
+      try {
+        const res = await callApi('/api/settings/get', {});
+        state.settings = res.settings;
+        renderSettings();
+      } catch {}
+    }
+
+    async function loadOverviewStatus() {
+      try {
+        const st = await callApi('/api/overview-embed/status', {});
+        const chk = document.getElementById('chk-overview');
+        const label = document.getElementById('overview-label');
+        chk.checked = Boolean(st.enabled);
+        label.textContent = st.enabled
+          ? st.attachedCount > 0
+            ? `右侧概览已挂载 (${st.attachedCount} 窗口)`
+            : st.portFound
+            ? '右侧概览已开启（连接中）'
+            : '右侧概览已开启（需调试端口）'
+          : '右侧概览嵌入已关闭';
+      } catch {}
+    }
+
+    async function addTask() {
+      const inp = document.getElementById('new-title');
+      const title = inp.value.trim();
+      if (!title) return;
+      const priority = document.getElementById('new-prio').value;
+      inp.value = '';
+      try {
+        const res = await callApi('/api/task/add', { date: state.date, title, priority });
+        state.day = res.day;
+        render();
+        showFeedback(`已添加 [${priority}] 任务`);
+      } catch (err) {
+        showFeedback(err.message, true);
+      }
+    }
+
+    document.getElementById('btn-toggle-settings').addEventListener('click', () => {
+      const panel = document.getElementById('settings-panel');
+      panel.hidden = !panel.hidden;
+      if (!panel.hidden) loadSettings();
+    });
+
+    document.getElementById('file-oauth-json').addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const text = await file.text();
+      document.getElementById('set-oauth-json').value = text;
+      e.target.value = '';
+    });
+
+    document.getElementById('btn-save-settings').addEventListener('click', async () => {
+      const dailyDir = document.getElementById('set-daily-dir').value.trim();
+      const calendarAccount = document.getElementById('set-cal-account').value.trim();
+      const proxyUrl = document.getElementById('set-proxy-url').value.trim();
+      const oauthClientJson = document.getElementById('set-oauth-json').value.trim();
+      try {
+        const res = await callApi('/api/settings/save', {
+          dailyDir,
+          calendarAccount,
+          proxyUrl,
+          oauthClientJson: oauthClientJson || undefined,
+        });
+        document.getElementById('set-oauth-json').value = '';
+        state.settings = res.settings;
+        if (res.day) state.day = res.day;
+        renderSettings();
+        render();
+        showFeedback('设置已保存并立即生效');
+      } catch (err) {
+        showFeedback(err.message, true);
+      }
+    });
+
+    document.getElementById('btn-disconnect-cal').addEventListener('click', async () => {
+      try {
+        const res = await callApi('/api/calendar/auth/disconnect', { date: state.date });
+        if (res.day) state.day = res.day;
+        await loadSettings();
+        render();
+        showFeedback('已清除本机 Google 日历授权令牌');
+      } catch (err) {
+        showFeedback(err.message, true);
+      }
+    });
+
+    document.getElementById('btn-add').addEventListener('click', addTask);
+    document.getElementById('new-title').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing) addTask();
+    });
+    document.getElementById('btn-prev').addEventListener('click', () => loadDay(shiftDate(state.date, -1)));
+    document.getElementById('btn-next').addEventListener('click', () => loadDay(shiftDate(state.date, 1)));
+    document.getElementById('btn-today').addEventListener('click', () => loadDay(''));
+    document.getElementById('date-picker').addEventListener('change', (e) => loadDay(e.target.value));
+    document.getElementById('btn-refresh').addEventListener('click', () => {
+      loadDay(state.date);
+      loadOverviewStatus();
+    });
+    document.getElementById('btn-carry').addEventListener('click', async () => {
+      try {
+        const res = await callApi('/api/carry-over', { date: state.date });
+        state.day = res.day;
+        render();
+        showFeedback(`已结转 ${res.day?.carriedCount ?? 0} 项未完成任务`);
+      } catch (err) {
+        showFeedback(err.message, true);
+      }
+    });
+    document.getElementById('btn-cal-auth').addEventListener('click', async () => {
+      if (!state.day?.calendarAuth?.hasClientSecret) {
+        const panel = document.getElementById('settings-panel');
+        panel.hidden = false;
+        loadSettings();
+        showFeedback('请先在上方导入 Google Desktop client_secret.json 并保存');
+        return;
+      }
+      try {
+        const res = await callApi('/api/calendar/auth/start', { date: state.date });
+        if (res.day) state.day = res.day;
+        render();
+        showFeedback('已在默认浏览器打开 Google 授权页，授权完成后自动同步');
+      } catch (err) {
+        showFeedback(err.message, true);
+      }
+    });
+    document.getElementById('btn-cal-sync').addEventListener('click', async () => {
+      try {
+        const res = await callApi('/api/calendar/sync', { date: state.date });
+        state.day = res.day;
+        render();
+        showFeedback('已同步 Google Calendar 最新日程');
+      } catch (err) {
+        showFeedback(err.message, true);
+      }
+    });
+    document.getElementById('btn-ev-add').addEventListener('click', async () => {
+      const title = document.getElementById('ev-title').value.trim();
+      if (!title) return showFeedback('请填写日程标题', true);
+      const start_time = document.getElementById('ev-start').value.trim() || undefined;
+      const end_time = document.getElementById('ev-end').value.trim() || undefined;
+      try {
+        const res = await callApi('/api/calendar/event', {
+          date: state.date,
+          title,
+          start_time,
+          end_time,
+        });
+        document.getElementById('ev-title').value = '';
+        document.getElementById('ev-start').value = '';
+        document.getElementById('ev-end').value = '';
+        state.day = res.day;
+        render();
+        showFeedback('已写入 Google Calendar 并刷新');
+      } catch (err) {
+        showFeedback(err.message, true);
+      }
+    });
+    document.getElementById('chk-overview').addEventListener('change', async (e) => {
+      try {
+        await callApi('/api/overview-embed/toggle', { enabled: e.target.checked });
+        await loadOverviewStatus();
+      } catch (err) {
+        showFeedback(err.message, true);
+      }
+    });
+    document.getElementById('filter-tabs').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-filter]');
+      if (!btn) return;
+      state.filter = btn.getAttribute('data-filter');
+      document.querySelectorAll('#filter-tabs .tab').forEach((el) => el.classList.toggle('active', el === btn));
+      render();
+    });
+    document.getElementById('task-list').addEventListener('click', async (e) => {
+      const toggleBtn = e.target.closest('[data-toggle]');
+      if (toggleBtn) {
+        try {
+          const res = await callApi('/api/task/toggle', {
+            date: state.date,
+            id: toggleBtn.getAttribute('data-toggle'),
+          });
+          state.day = res.day;
+          render();
+        } catch (err) {
+          showFeedback(err.message, true);
+        }
+        return;
+      }
+      const delBtn = e.target.closest('[data-del]');
+      if (delBtn) {
+        try {
+          const res = await callApi('/api/task/delete', {
+            date: state.date,
+            id: delBtn.getAttribute('data-del'),
+          });
+          state.day = res.day;
+          render();
+        } catch (err) {
+          showFeedback(err.message, true);
+        }
+      }
+    });
+
+    loadDay('');
+    loadSettings();
+    loadOverviewStatus();
+    setInterval(() => {
+      if (document.visibilityState === 'visible') loadDay(state.date, true);
+    }, 8000);
+    window.addEventListener('focus', () => loadDay(state.date, true));
+  </script>
+</body>
+</html>

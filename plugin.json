@@ -1,0 +1,19 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "daily-board",
+  "displayName": "Daily Board",
+  "version": "0.3.0",
+  "description": "Local-first daily task check-off board & Google Calendar sync for Antigravity: Rust MCP engine, native Sidecar panel, right-hand Overview card, and bidirectional Obsidian/Markdown sync.",
+  "author": {
+    "name": "3192575523",
+    "url": "https://github.com/3192575523"
+  },
+  "homepage": "https://github.com/3192575523/daily-board",
+  "repository": "https://github.com/3192575523/daily-board",
+  "logo": "assets/logo.png",
+  "suggestedPrompts": [
+    "今天还剩多少任务没干？顺便同步一下谷歌日历",
+    "记个 P0 待办：完成今天的核心开发与回归测试",
+    "把刚才完成的那项任务核销掉，并查看今日完成进度"
+  ]
+}
