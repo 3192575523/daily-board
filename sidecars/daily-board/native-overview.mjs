@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export const INJECTED_SCRIPT_VERSION = '0.3.1';
+export const INJECTED_SCRIPT_VERSION = '0.4.0';
 
 export function getDevToolsPortFile() {
   if (process.env.ANTIGRAVITY_CDP_PORT_FILE) return process.env.ANTIGRAVITY_CDP_PORT_FILE;

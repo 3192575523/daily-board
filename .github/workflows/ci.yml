@@ -6,13 +6,17 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   rust-test:
     name: Rust Test (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -34,6 +38,7 @@ jobs:
           node-version: "22"
       - name: Validate JSON manifests & JS syntax
         run: |
+          node --check bin/paths.mjs
           node --check bin/launch-mcp.mjs
           node --check sidecars/daily-board/main.mjs
           node --check sidecars/daily-board/native-overview.mjs

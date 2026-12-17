@@ -2,7 +2,11 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BoardSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -11,6 +15,19 @@ pub struct BoardSettings {
     pub calendar_account: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proxy_url: Option<String>,
+    #[serde(default = "default_true")]
+    pub sync_tasks_to_calendar: bool,
+}
+
+impl Default for BoardSettings {
+    fn default() -> Self {
+        Self {
+            daily_dir: None,
+            calendar_account: None,
+            proxy_url: None,
+            sync_tasks_to_calendar: true,
+        }
+    }
 }
 
 impl BoardSettings {
@@ -70,18 +87,20 @@ mod tests {
     use std::env;
 
     #[test]
-    fn saves_loads_and_resolves_daily_dir_priority() {
+    fn saves_loads_bom_and_resolves_daily_dir_priority() {
         let base = env::temp_dir().join(format!("daily_board_settings_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
 
         let default_s = BoardSettings::load(&base);
         assert_eq!(default_s.effective_daily_dir(&base, None), base.join("daily"));
         assert_eq!(default_s.effective_calendar_account(), "primary");
+        assert!(default_s.sync_tasks_to_calendar);
 
         let custom = BoardSettings {
             daily_dir: Some(base.join("obsidian-daily").to_string_lossy().into_owned()),
             calendar_account: Some("work@example.com".to_string()),
             proxy_url: Some("http://127.0.0.1:7890".to_string()),
+            sync_tasks_to_calendar: false,
         };
         custom.save(&base).unwrap();
 
@@ -92,6 +111,13 @@ mod tests {
         );
         assert_eq!(loaded.effective_calendar_account(), "work@example.com");
         assert_eq!(loaded.proxy_url.as_deref(), Some("http://127.0.0.1:7890"));
+        assert!(!loaded.sync_tasks_to_calendar);
+
+        // Verify UTF-8 BOM tolerance
+        let bom_raw = format!("\u{feff}{}", fs::read_to_string(BoardSettings::settings_path(&base)).unwrap());
+        fs::write(BoardSettings::settings_path(&base), bom_raw).unwrap();
+        let bom_loaded = BoardSettings::load(&base);
+        assert_eq!(bom_loaded.effective_calendar_account(), "work@example.com");
 
         let _ = fs::remove_dir_all(&base);
     }

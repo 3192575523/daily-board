@@ -1,4 +1,4 @@
-use crate::markdown::CalendarEventItem;
+use crate::markdown::{CalendarEventItem, TaskItem};
 use crate::settings::BoardSettings;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -7,6 +7,7 @@ use rand::RngCore;
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::net::{SocketAddr, TcpStream};
@@ -77,6 +78,8 @@ struct EventsListResp {
 #[derive(Debug, Deserialize)]
 struct GoogleEvent {
     #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
     summary: Option<String>,
     #[serde(default)]
     start: Option<GoogleEventTime>,
@@ -84,6 +87,14 @@ struct GoogleEvent {
     end: Option<GoogleEventTime>,
     #[serde(default)]
     status: Option<String>,
+    #[serde(default, rename = "extendedProperties")]
+    extended_properties: Option<GoogleExtendedProps>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GoogleExtendedProps {
+    #[serde(default)]
+    private: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -91,6 +102,11 @@ struct GoogleEventTime {
     #[serde(rename = "dateTime")]
     date_time: Option<String>,
     date: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CreatedEventResp {
+    id: String,
 }
 
 pub struct CalendarClient {
@@ -112,6 +128,10 @@ impl CalendarClient {
         self.data_dir.join("calendar_token.json")
     }
 
+    fn task_map_path(&self) -> PathBuf {
+        self.data_dir.join("task_calendar_map.json")
+    }
+
     fn local_client_secret_path(&self) -> PathBuf {
         self.data_dir.join("client_secret.json")
     }
@@ -126,9 +146,23 @@ impl CalendarClient {
         self.local_client_secret_path()
     }
 
+    fn load_task_map(&self) -> BTreeMap<String, String> {
+        fs::read_to_string(self.task_map_path())
+            .ok()
+            .and_then(|raw| serde_json::from_str(raw.trim_start_matches('\u{feff}')).ok())
+            .unwrap_or_default()
+    }
+
+    fn save_task_map(&self, map: &BTreeMap<String, String>) -> Result<(), String> {
+        fs::create_dir_all(&self.data_dir).map_err(|e| format!("创建数据目录失败: {e}"))?;
+        let body =
+            serde_json::to_string_pretty(map).map_err(|e| format!("序列化任务映射失败: {e}"))?;
+        atomic_write_file(&self.task_map_path(), &body, false)
+    }
+
     fn load_stored_token(&self) -> Option<StoredToken> {
         let raw = fs::read_to_string(self.token_path()).ok()?;
-        let tok: StoredToken = serde_json::from_str(&raw).ok()?;
+        let tok: StoredToken = serde_json::from_str(raw.trim_start_matches('\u{feff}')).ok()?;
         if tok.access_token.is_empty() && tok.refresh_token.is_empty() {
             return None;
         }
@@ -140,13 +174,13 @@ impl CalendarClient {
         let path = self.token_path();
         let body =
             serde_json::to_string_pretty(tok).map_err(|e| format!("序列化令牌失败: {e}"))?;
-        atomic_write_secret(&path, &body)
+        atomic_write_file(&path, &body, true)
     }
 
     pub fn save_oauth_client_json(&self, raw_json: &str) -> Result<CalendarAuthStatus, String> {
         let _ = parse_oauth_client(raw_json)?;
         fs::create_dir_all(&self.data_dir).map_err(|e| format!("创建数据目录失败: {e}"))?;
-        atomic_write_secret(&self.local_client_secret_path(), raw_json.trim())?;
+        atomic_write_file(&self.local_client_secret_path(), raw_json.trim(), true)?;
         if let Ok(mut g) = self.last_auth_error.lock() {
             g.clear();
         }
@@ -281,8 +315,8 @@ impl CalendarClient {
     fn build_http_client(&self) -> Result<Client, String> {
         let settings = BoardSettings::load(&self.data_dir);
         let mut builder = Client::builder()
-            .connect_timeout(Duration::from_secs(15))
-            .timeout(Duration::from_secs(30));
+            .connect_timeout(Duration::from_secs(12))
+            .timeout(Duration::from_secs(20));
         if let Some(proxy_url) = resolve_proxy_url(settings.proxy_url.as_deref()) {
             let proxy =
                 reqwest::Proxy::all(&proxy_url).map_err(|e| format!("代理配置无效: {e}"))?;
@@ -347,12 +381,10 @@ impl CalendarClient {
         Ok(tok.access_token)
     }
 
-    pub fn fetch_events_for_date(&self, iso_date: &str) -> Result<Vec<CalendarEventItem>, String> {
-        let client = self.build_http_client()?;
+    fn list_raw_events_for_date(&self, client: &Client, iso_date: &str) -> Result<Vec<GoogleEvent>, String> {
         let (time_min, time_max) = day_bounds_rfc3339(iso_date)?;
-
         for attempt in 0..2 {
-            let token = self.valid_access_token(&client, attempt == 1)?;
+            let token = self.valid_access_token(client, attempt == 1)?;
             let resp = client
                 .get(CALENDAR_EVENTS_API)
                 .bearer_auth(&token)
@@ -361,7 +393,7 @@ impl CalendarClient {
                     ("timeMax", time_max.as_str()),
                     ("singleEvents", "true"),
                     ("orderBy", "startTime"),
-                    ("maxResults", "50"),
+                    ("maxResults", "100"),
                 ])
                 .send()
                 .map_err(|e| format!("拉取 Google Calendar 日程失败: {e}"))?;
@@ -380,50 +412,128 @@ impl CalendarClient {
             let data: EventsListResp = resp
                 .json()
                 .map_err(|e| format!("解析 Google Calendar 日程列表失败: {e}"))?;
-
-            let mut out = Vec::new();
-            for ev in data.items {
-                if ev.status.as_deref() == Some("cancelled") {
-                    continue;
-                }
-                let summary = ev
-                    .summary
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("（无标题日程）")
-                    .to_string();
-                let time_range = format_event_time_range(ev.start.as_ref(), ev.end.as_ref());
-                out.push(CalendarEventItem {
-                    time_range,
-                    summary,
-                });
-            }
-            return Ok(out);
+            return Ok(data.items);
         }
-
         Err("Google Calendar 鉴权失败，请重新授权".to_string())
     }
 
-    pub fn create_event(
+    pub fn sync_tasks_and_fetch_events(
         &self,
         iso_date: &str,
-        title: &str,
-        start_hhmm: Option<&str>,
-        end_hhmm: Option<&str>,
-    ) -> Result<(), String> {
+        tasks: &[TaskItem],
+        sync_tasks: bool,
+    ) -> Result<(Vec<CalendarEventItem>, usize), String> {
         let client = self.build_http_client()?;
-        let payload = build_create_event_payload(iso_date, title, start_hhmm, end_hhmm)?;
+        let raw_events = self.list_raw_events_for_date(&client, iso_date)?;
+        let external_events = extract_external_events(&raw_events);
 
+        if !sync_tasks || tasks.is_empty() {
+            return Ok((external_events, 0));
+        }
+
+        // Index existing Daily Board managed events on Google Calendar for this date
+        let mut remote_by_key: BTreeMap<String, (String, String)> = BTreeMap::new();
+        for ev in &raw_events {
+            if ev.status.as_deref() == Some("cancelled") {
+                continue;
+            }
+            if let Some(props) = ev.extended_properties.as_ref() {
+                if props.private.get("dailyBoardManaged").map(String::as_str) == Some("1") {
+                    if let (Some(k), Some(ev_id)) = (props.private.get("dailyBoardKey"), ev.id.as_ref()) {
+                        let summary = ev.summary.clone().unwrap_or_default();
+                        remote_by_key.insert(k.clone(), (ev_id.clone(), summary));
+                    }
+                }
+            }
+        }
+
+        let mut map = self.load_task_map();
+        let mut pushed = 0usize;
+        for task in tasks {
+            let map_key = task_map_key(iso_date, &task.title);
+            let desired_summary = format_managed_task_summary(task);
+            if let Some((ev_id, cur_summary)) = remote_by_key.get(&map_key) {
+                map.insert(map_key.clone(), ev_id.clone());
+                if cur_summary != &desired_summary {
+                    let payload = build_managed_task_payload(iso_date, task, &map_key)?;
+                    if self.patch_event_raw(&client, ev_id, &payload).is_ok() {
+                        pushed += 1;
+                    }
+                }
+            } else {
+                let payload = build_managed_task_payload(iso_date, task, &map_key)?;
+                let created_id = self.post_event_raw(&client, &payload)?;
+                map.insert(map_key, created_id);
+                pushed += 1;
+            }
+        }
+        let _ = self.save_task_map(&map);
+        Ok((external_events, pushed))
+    }
+
+    pub fn upsert_task_event(&self, iso_date: &str, task: &TaskItem) -> Result<String, String> {
+        let client = self.build_http_client()?;
+        let map_key = task_map_key(iso_date, &task.title);
+        let payload = build_managed_task_payload(iso_date, task, &map_key)?;
+        let mut map = self.load_task_map();
+
+        if let Some(existing_id) = map.get(&map_key).cloned() {
+            match self.patch_event_raw(&client, &existing_id, &payload) {
+                Ok(()) => return Ok(existing_id),
+                Err(err) if err.contains("HTTP 404") || err.contains("HTTP 410") => {
+                    // Deleted remotely; recreate cleanly below
+                }
+                Err(err) => return Err(err),
+            }
+        }
+
+        let new_id = self.post_event_raw(&client, &payload)?;
+        map.insert(map_key, new_id.clone());
+        let _ = self.save_task_map(&map);
+        Ok(new_id)
+    }
+
+    pub fn delete_task_event(&self, iso_date: &str, title: &str) -> Result<(), String> {
+        let map_key = task_map_key(iso_date, title);
+        let mut map = self.load_task_map();
+        let Some(existing_id) = map.remove(&map_key) else {
+            return Ok(());
+        };
+        let client = self.build_http_client()?;
+        let url = format!("{CALENDAR_EVENTS_API}/{}", url_encode(&existing_id));
         for attempt in 0..2 {
             let token = self.valid_access_token(&client, attempt == 1)?;
             let resp = client
+                .delete(&url)
+                .bearer_auth(&token)
+                .send()
+                .map_err(|e| format!("删除 Google Calendar 任务日程失败: {e}"))?;
+            let code = resp.status().as_u16();
+            if code == 401 && attempt == 0 {
+                continue;
+            }
+            if resp.status().is_success() || code == 404 || code == 410 {
+                let _ = self.save_task_map(&map);
+                return Ok(());
+            }
+            let body = resp.text().unwrap_or_default();
+            return Err(format!(
+                "删除 Google Calendar 任务日程返回 HTTP {code}: {}",
+                body.chars().take(200).collect::<String>()
+            ));
+        }
+        Err("删除 Google Calendar 任务日程鉴权失败".to_string())
+    }
+
+    fn post_event_raw(&self, client: &Client, payload: &serde_json::Value) -> Result<String, String> {
+        for attempt in 0..2 {
+            let token = self.valid_access_token(client, attempt == 1)?;
+            let resp = client
                 .post(CALENDAR_EVENTS_API)
                 .bearer_auth(&token)
-                .json(&payload)
+                .json(payload)
                 .send()
                 .map_err(|e| format!("写入 Google Calendar 日程失败: {e}"))?;
-
             if resp.status().as_u16() == 401 && attempt == 0 {
                 continue;
             }
@@ -435,11 +545,138 @@ impl CalendarClient {
                     body.chars().take(240).collect::<String>()
                 ));
             }
-            return Ok(());
+            let created: CreatedEventResp = resp
+                .json()
+                .map_err(|e| format!("解析创建日程响应失败: {e}"))?;
+            return Ok(created.id);
         }
-
         Err("创建 Google Calendar 日程鉴权失败".to_string())
     }
+
+    fn patch_event_raw(
+        &self,
+        client: &Client,
+        event_id: &str,
+        payload: &serde_json::Value,
+    ) -> Result<(), String> {
+        let url = format!("{CALENDAR_EVENTS_API}/{}", url_encode(event_id));
+        for attempt in 0..2 {
+            let token = self.valid_access_token(client, attempt == 1)?;
+            let resp = client
+                .patch(&url)
+                .bearer_auth(&token)
+                .json(payload)
+                .send()
+                .map_err(|e| format!("更新 Google Calendar 任务日程失败: {e}"))?;
+            if resp.status().as_u16() == 401 && attempt == 0 {
+                continue;
+            }
+            if !resp.status().is_success() {
+                let status = resp.status();
+                let body = resp.text().unwrap_or_default();
+                return Err(format!(
+                    "更新 Google Calendar 任务日程返回 HTTP {status}: {}",
+                    body.chars().take(240).collect::<String>()
+                ));
+            }
+            return Ok(());
+        }
+        Err("更新 Google Calendar 任务日程鉴权失败".to_string())
+    }
+
+    pub fn create_event(
+        &self,
+        iso_date: &str,
+        title: &str,
+        start_hhmm: Option<&str>,
+        end_hhmm: Option<&str>,
+    ) -> Result<(), String> {
+        let client = self.build_http_client()?;
+        let payload = build_create_event_payload(iso_date, title, start_hhmm, end_hhmm)?;
+        let _ = self.post_event_raw(&client, &payload)?;
+        Ok(())
+    }
+}
+
+fn extract_external_events(items: &[GoogleEvent]) -> Vec<CalendarEventItem> {
+    let mut out = Vec::new();
+    for ev in items {
+        if ev.status.as_deref() == Some("cancelled") {
+            continue;
+        }
+        if ev
+            .extended_properties
+            .as_ref()
+            .and_then(|p| p.private.get("dailyBoardManaged"))
+            .map(String::as_str)
+            == Some("1")
+        {
+            continue;
+        }
+        let summary = ev
+            .summary
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("（无标题日程）")
+            .to_string();
+        let time_range = format_event_time_range(ev.start.as_ref(), ev.end.as_ref());
+        out.push(CalendarEventItem {
+            time_range,
+            summary,
+        });
+    }
+    out
+}
+
+pub fn task_map_key(iso_date: &str, title: &str) -> String {
+    format!("{}|{}", iso_date.trim(), title.trim().to_lowercase())
+}
+
+pub fn format_managed_task_summary(task: &TaskItem) -> String {
+    if task.done {
+        format!("✓ [{}] {}", task.priority, task.title.trim())
+    } else {
+        format!("[{}] {}", task.priority, task.title.trim())
+    }
+}
+
+fn build_managed_task_payload(
+    iso_date: &str,
+    task: &TaskItem,
+    map_key: &str,
+) -> Result<serde_json::Value, String> {
+    let date = NaiveDate::parse_from_str(iso_date, "%Y-%m-%d")
+        .map_err(|_| format!("日期格式无效: {iso_date}"))?;
+    let next_day = date + chrono::Duration::days(1);
+    let summary = format_managed_task_summary(task);
+    let color_id = if task.done {
+        "2" // Sage green = completed
+    } else if task.priority.eq_ignore_ascii_case("P0") {
+        "11" // Tomato red = P0 critical
+    } else {
+        "9" // Blueberry = P1 standard
+    };
+    let status_line = match (&task.done, &task.completed_at) {
+        (true, Some(ts)) if !ts.is_empty() => format!("状态：已核销 ({ts})"),
+        (true, _) => "状态：已核销".to_string(),
+        _ => "状态：待完成".to_string(),
+    };
+    Ok(serde_json::json!({
+        "summary": summary,
+        "description": format!("{status_line}\n优先级：{}\n由 Antigravity Daily Board 自动同步", task.priority),
+        "colorId": color_id,
+        "transparency": "transparent",
+        "start": { "date": date.format("%Y-%m-%d").to_string() },
+        "end": { "date": next_day.format("%Y-%m-%d").to_string() },
+        "extendedProperties": {
+            "private": {
+                "dailyBoardManaged": "1",
+                "dailyBoardDate": iso_date,
+                "dailyBoardKey": map_key
+            }
+        }
+    }))
 }
 
 fn parse_oauth_client(raw: &str) -> Result<(String, String), String> {
@@ -459,16 +696,18 @@ fn parse_oauth_client(raw: &str) -> Result<(String, String), String> {
     ))
 }
 
-fn atomic_write_secret(path: &Path, body: &str) -> Result<(), String> {
+fn atomic_write_file(path: &Path, body: &str, restrict_mode: bool) -> Result<(), String> {
     let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, body).map_err(|e| format!("写入凭证文件失败: {e}"))?;
+    fs::write(&tmp, body).map_err(|e| format!("写入文件失败: {e}"))?;
     #[cfg(unix)]
-    {
+    if restrict_mode {
         use std::os::unix::fs::PermissionsExt;
         let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
     }
+    #[cfg(not(unix))]
+    let _ = restrict_mode;
     if fs::rename(&tmp, path).is_err() {
-        fs::write(path, body).map_err(|e| format!("覆盖凭证文件失败: {e}"))?;
+        fs::write(path, body).map_err(|e| format!("覆盖文件失败: {e}"))?;
         let _ = fs::remove_file(&tmp);
     }
     Ok(())
@@ -818,6 +1057,54 @@ mod tests {
     }
 
     #[test]
+    fn builds_managed_task_payload_and_filters_managed_events() {
+        let todo_task = TaskItem {
+            id: "t1".to_string(),
+            title: "核心压测".to_string(),
+            priority: "P0".to_string(),
+            done: false,
+            completed_at: None,
+        };
+        let p = build_managed_task_payload("2026-12-17", &todo_task, "2026-12-17|核心压测").unwrap();
+        assert_eq!(p["summary"], "[P0] 核心压测");
+        assert_eq!(p["colorId"], "11");
+        assert_eq!(p["extendedProperties"]["private"]["dailyBoardManaged"], "1");
+
+        let done_task = TaskItem {
+            done: true,
+            completed_at: Some("18:30".to_string()),
+            ..todo_task
+        };
+        let p2 = build_managed_task_payload("2026-12-17", &done_task, "2026-12-17|核心压测").unwrap();
+        assert_eq!(p2["summary"], "✓ [P0] 核心压测");
+        assert_eq!(p2["colorId"], "2");
+
+        let mut priv_map = BTreeMap::new();
+        priv_map.insert("dailyBoardManaged".to_string(), "1".to_string());
+        let events = vec![
+            GoogleEvent {
+                id: Some("e1".to_string()),
+                summary: Some("[P0] 核心压测".to_string()),
+                start: Some(GoogleEventTime { date_time: None, date: Some("2026-12-17".to_string()) }),
+                end: Some(GoogleEventTime { date_time: None, date: Some("2026-12-18".to_string()) }),
+                status: Some("confirmed".to_string()),
+                extended_properties: Some(GoogleExtendedProps { private: priv_map }),
+            },
+            GoogleEvent {
+                id: Some("e2".to_string()),
+                summary: Some("周会".to_string()),
+                start: Some(GoogleEventTime { date_time: None, date: Some("2026-12-17".to_string()) }),
+                end: Some(GoogleEventTime { date_time: None, date: Some("2026-12-18".to_string()) }),
+                status: Some("confirmed".to_string()),
+                extended_properties: None,
+            },
+        ];
+        let ext = extract_external_events(&events);
+        assert_eq!(ext.len(), 1);
+        assert_eq!(ext[0].summary, "周会");
+    }
+
+    #[test]
     fn validates_and_saves_oauth_client_json() {
         let base = env::temp_dir().join(format!("daily_board_cal_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
@@ -825,7 +1112,7 @@ mod tests {
         assert!(!client.has_client_secret());
         assert!(client.save_oauth_client_json("{}").is_err());
 
-        let valid = r#"{"installed":{"client_id":"demo-id","client_secret":"demo-sec"}}"#;
+        let valid = "\u{feff}{\"installed\":{\"client_id\":\"demo-id\",\"client_secret\":\"demo-sec\"}}";
         let st = client.save_oauth_client_json(valid).unwrap();
         assert!(st.has_client_secret);
         assert!(!st.authorized);

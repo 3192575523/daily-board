@@ -278,6 +278,7 @@ async function handleAction(method, params = {}) {
         dailyDir: params.dailyDir,
         calendarAccount: params.calendarAccount,
         proxyUrl: params.proxyUrl,
+        syncTasksToCalendar: params.syncTasksToCalendar,
         oauthClientJson: params.oauthClientJson,
         disconnectCalendar: params.disconnectCalendar,
       });

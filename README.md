@@ -40,7 +40,7 @@
 | **三端实时同步** | 右侧 Overview 紧凑卡片 + `Plugins > Daily Board` 完整侧边栏看板 + 聊天对话 MCP 工具，共享同一个 Rust 引擎与 Markdown 数据源，`fs.watch` 毫秒级监听外部编辑。 |
 | **本地优先 Markdown** | 标准 `YYYY-MM-DD.md` 格式（带 YAML Frontmatter、日程区、P0/P1 任务勾选框、核销时间戳与完成率统计），天然兼容 **Obsidian**、Logseq 与任意文本编辑器。 |
 | **右侧 Overview 嵌入** | 可选挂载于 Antigravity 右侧 Overview 面板底部（若同时安装了 `agy-colab-panel`，会自动整齐排布在 `Colab 算力` 卡片正下方），随时支持一键开关与折叠。 |
-| **Google Calendar 直连** | 内置标准 OAuth 2.0 **PKCE** 回环授权与令牌自动续期，支持拉取当日日程、创建定时/全天日程，支持自动探测本机代理或自定义 HTTP/SOCKS5 代理。 |
+| **Google Calendar 直连** | 内置标准 OAuth 2.0 **PKCE** 回环授权与令牌自动续期；支持拉取当日外部日程、创建定时/全天日程，并支持将每日任务自动同步为手机 Google Calendar 全天日程（P0 红 / P1 蓝 / 核销后自动加 `✓` 变绿 / 删除同步移除），支持自动探测本机代理或自定义 HTTP/SOCKS5 代理。 |
 | **Rust 零依赖引擎** | 单二进制文件、低内存占用、原子写盘防损坏、跨平台支持 **Windows x64 / macOS (Apple Silicon & Intel) / Linux x64**。 |
 | **零密钥安全设计** | 仓库与配置中不包含任何硬编码路径、账号或凭证；OAuth `client_secret.json` 与 `calendar_token.json` 仅保存在用户本机 `plugin_data` 目录（Unix 自动 `0600` 权限）。 |
 

@@ -186,6 +186,12 @@
         </div>
       </div>
       <div class="field">
+        <label class="switch">
+          <input type="checkbox" id="set-sync-tasks-cal" checked />
+          <span>将每日任务自动同步为 Google Calendar 全天日程（新增 / 核销加 ✓ / 删除联动）</span>
+        </label>
+      </div>
+      <div class="field">
         <div class="row">
           <label for="set-oauth-json">Google Desktop OAuth 凭证 (client_secret.json，仅保存在本机插件数据目录)</label>
           <label class="btn" style="height:24px;font-size:11px;">
@@ -317,6 +323,7 @@
       document.getElementById('set-daily-dir').value = s.dailyDir || '';
       document.getElementById('set-cal-account').value = s.calendarAccount || '';
       document.getElementById('set-proxy-url').value = s.proxyUrl || '';
+      document.getElementById('set-sync-tasks-cal').checked = s.syncTasksToCalendar !== false;
       document.getElementById('default-dir-hint').textContent = `默认目录：${s.defaultDailyDir || ''}`;
       const pill = document.getElementById('secret-pill');
       const hasSecret = Boolean(s.calendarAuth?.hasClientSecret);
@@ -481,12 +488,14 @@
       const dailyDir = document.getElementById('set-daily-dir').value.trim();
       const calendarAccount = document.getElementById('set-cal-account').value.trim();
       const proxyUrl = document.getElementById('set-proxy-url').value.trim();
+      const syncTasksToCalendar = document.getElementById('set-sync-tasks-cal').checked;
       const oauthClientJson = document.getElementById('set-oauth-json').value.trim();
       try {
         const res = await callApi('/api/settings/save', {
           dailyDir,
           calendarAccount,
           proxyUrl,
+          syncTasksToCalendar,
           oauthClientJson: oauthClientJson || undefined,
         });
         document.getElementById('set-oauth-json').value = '';

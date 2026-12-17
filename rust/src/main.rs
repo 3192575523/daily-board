@@ -98,6 +98,7 @@ impl ServerState {
             "defaultDailyDir": self.data_dir.join("daily").to_string_lossy(),
             "calendarAccount": s.calendar_account.unwrap_or_default(),
             "proxyUrl": s.proxy_url.unwrap_or_default(),
+            "syncTasksToCalendar": s.sync_tasks_to_calendar,
             "dataDir": self.data_dir.to_string_lossy(),
             "calendarAuth": self.calendar.auth_status(),
         })
@@ -158,22 +159,33 @@ impl ServerState {
         lines.join("\n")
     }
 
+    fn should_sync_tasks_to_calendar(&self) -> bool {
+        self.current_settings().sync_tasks_to_calendar && self.calendar.auth_status().authorized
+    }
+
     fn load_with_optional_auto_cal_sync(
         &self,
         date: &str,
         force_cal_sync: bool,
-    ) -> Result<(DailyDocument, PathBuf), String> {
+    ) -> Result<(DailyDocument, PathBuf, usize), String> {
         let daily_dir = self.effective_daily_dir();
-        let account = self.current_settings().effective_calendar_account();
+        let settings = self.current_settings();
+        let account = settings.effective_calendar_account();
         let (mut doc, mut path) = load_or_create_day(&daily_dir, date, &account)
             .map_err(|e| format!("读取任务清单失败: {e}"))?;
         let should_sync =
             force_cal_sync || (self.calendar.auth_status().authorized && doc.synced_at.is_none());
+        let mut pushed_tasks = 0usize;
         if should_sync {
-            match self.calendar.fetch_events_for_date(date) {
-                Ok(events) => {
+            match self.calendar.sync_tasks_and_fetch_events(
+                date,
+                &doc.tasks,
+                settings.sync_tasks_to_calendar,
+            ) {
+                Ok((events, pushed)) => {
                     doc.events = events;
                     doc.synced_at = Some(now_ymd_hm());
+                    pushed_tasks = pushed;
                     path = save_day(&daily_dir, &mut doc)
                         .map_err(|e| format!("保存同步日程失败: {e}"))?;
                 }
@@ -181,7 +193,7 @@ impl ServerState {
                 Err(_) => {}
             }
         }
-        Ok((doc, path))
+        Ok((doc, path, pushed_tasks))
     }
 
     fn handle_tool_call(&self, name: &str, args: &Value) -> Value {
@@ -214,14 +226,20 @@ impl ServerState {
 
     fn tool_get_day(&self, args: &Value, force_cal_sync: bool) -> Result<(String, Value), String> {
         let date = normalize_date(args.get("date").and_then(Value::as_str))?;
-        let (doc, path) = self.load_with_optional_auto_cal_sync(&date, force_cal_sync)?;
+        let (doc, path, pushed_tasks) = self.load_with_optional_auto_cal_sync(&date, force_cal_sync)?;
         let headline = if force_cal_sync {
-            Some("已从 Google Calendar 直连同步最新日程。")
+            if pushed_tasks > 0 {
+                Some(format!(
+                    "已直连同步 Google Calendar 最新日程，并将 {pushed_tasks} 项任务同步为手机日历全天日程。"
+                ))
+            } else {
+                Some("已从 Google Calendar 直连同步最新日程。".to_string())
+            }
         } else {
             None
         };
-        let text = self.summarize_day(&doc, headline);
-        let sc = self.build_day_payload(&doc, &path, None);
+        let text = self.summarize_day(&doc, headline.as_deref());
+        let sc = self.build_day_payload(&doc, &path, Some(json!({ "pushedTasks": pushed_tasks })));
         Ok((text, sc))
     }
 
@@ -260,6 +278,7 @@ impl ServerState {
         let (mut doc, _) = load_or_create_day(&daily_dir, &date, &account)
             .map_err(|e| format!("读取任务清单失败: {e}"))?;
         let added_count = titles.len();
+        let start_idx = doc.tasks.len();
         for title in titles {
             doc.tasks.push(TaskItem {
                 id: String::new(),
@@ -270,9 +289,29 @@ impl ServerState {
             });
         }
         let path = save_day(&daily_dir, &mut doc).map_err(|e| format!("保存任务失败: {e}"))?;
-        let headline = format!("已添加 {added_count} 项 [{priority}] 任务。");
+
+        let mut synced_cal = 0usize;
+        let mut cal_warn: Option<String> = None;
+        if self.should_sync_tasks_to_calendar() {
+            for task in &doc.tasks[start_idx..] {
+                match self.calendar.upsert_task_event(&date, task) {
+                    Ok(_) => synced_cal += 1,
+                    Err(e) => cal_warn = Some(e),
+                }
+            }
+        }
+
+        let headline = if synced_cal > 0 {
+            format!("已添加 {added_count} 项 [{priority}] 任务，并同步写入 Google 日历（{synced_cal} 项）。")
+        } else {
+            format!("已添加 {added_count} 项 [{priority}] 任务。")
+        };
         let text = self.summarize_day(&doc, Some(&headline));
-        let sc = self.build_day_payload(&doc, &path, None);
+        let sc = self.build_day_payload(
+            &doc,
+            &path,
+            Some(json!({ "calendarSyncedCount": synced_cal, "calendarSyncWarning": cal_warn })),
+        );
         Ok((text, sc))
     }
 
@@ -292,16 +331,38 @@ impl ServerState {
         let new_done = explicit_done.unwrap_or(!doc.tasks[idx].done);
         doc.tasks[idx].done = new_done;
         doc.tasks[idx].completed_at = if new_done { Some(now_hhmm()) } else { None };
-        let task_title = doc.tasks[idx].title.clone();
+        let updated_task = doc.tasks[idx].clone();
         let path =
             save_day(&daily_dir, &mut doc).map_err(|e| format!("保存核销状态失败: {e}"))?;
+
+        let mut cal_synced = false;
+        let mut cal_warn: Option<String> = None;
+        if self.should_sync_tasks_to_calendar() {
+            match self.calendar.upsert_task_event(&date, &updated_task) {
+                Ok(_) => cal_synced = true,
+                Err(e) => cal_warn = Some(e),
+            }
+        }
+
         let headline = if new_done {
-            format!("已核销任务：{task_title}")
+            format!(
+                "已核销任务：{}{}。",
+                updated_task.title,
+                if cal_synced { "（已同步更新 Google 日历）" } else { "" }
+            )
         } else {
-            format!("已撤销核销：{task_title}")
+            format!(
+                "已撤销核销：{}{}。",
+                updated_task.title,
+                if cal_synced { "（已同步还原 Google 日历）" } else { "" }
+            )
         };
         let text = self.summarize_day(&doc, Some(&headline));
-        let sc = self.build_day_payload(&doc, &path, None);
+        let sc = self.build_day_payload(
+            &doc,
+            &path,
+            Some(json!({ "calendarSynced": cal_synced, "calendarSyncWarning": cal_warn })),
+        );
         Ok((text, sc))
     }
 
@@ -319,9 +380,17 @@ impl ServerState {
         let removed = doc.tasks.remove(idx);
         let path =
             save_day(&daily_dir, &mut doc).map_err(|e| format!("保存删除结果失败: {e}"))?;
+
+        let mut cal_warn: Option<String> = None;
+        if self.should_sync_tasks_to_calendar() {
+            if let Err(e) = self.calendar.delete_task_event(&date, &removed.title) {
+                cal_warn = Some(e);
+            }
+        }
+
         let headline = format!("已删除任务：{}", removed.title);
         let text = self.summarize_day(&doc, Some(&headline));
-        let sc = self.build_day_payload(&doc, &path, None);
+        let sc = self.build_day_payload(&doc, &path, Some(json!({ "calendarSyncWarning": cal_warn })));
         Ok((text, sc))
     }
 
@@ -343,6 +412,7 @@ impl ServerState {
         let (mut target_doc, _) = load_or_create_day(&daily_dir, &to_date, &account)
             .map_err(|e| format!("读取目标清单失败: {e}"))?;
 
+        let start_idx = target_doc.tasks.len();
         let mut carried = 0usize;
         for t in prev_doc.tasks.into_iter().filter(|t| !t.done) {
             let exists = target_doc
@@ -362,6 +432,13 @@ impl ServerState {
         }
         let path =
             save_day(&daily_dir, &mut target_doc).map_err(|e| format!("保存结转结果失败: {e}"))?;
+
+        if carried > 0 && self.should_sync_tasks_to_calendar() {
+            for task in &target_doc.tasks[start_idx..] {
+                let _ = self.calendar.upsert_task_event(&to_date, task);
+            }
+        }
+
         let headline = format!("从 {from_date} 结转了 {carried} 项未完成任务到 {to_date}。");
         let text = self.summarize_day(&target_doc, Some(&headline));
         let sc = self.build_day_payload(&target_doc, &path, Some(json!({ "carriedCount": carried })));
@@ -381,7 +458,7 @@ impl ServerState {
 
         self.calendar
             .create_event(&date, title, start_time, end_time)?;
-        let (doc, path) = self.load_with_optional_auto_cal_sync(&date, true)?;
+        let (doc, path, _) = self.load_with_optional_auto_cal_sync(&date, true)?;
         let headline = format!("已写入 Google Calendar 日程「{title}」并刷新看板。");
         let text = self.summarize_day(&doc, Some(&headline));
         let sc = self.build_day_payload(&doc, &path, None);
@@ -436,6 +513,13 @@ impl ServerState {
         if let Some(v) = args.get("proxyUrl").or_else(|| args.get("proxy_url")) {
             let trimmed = v.as_str().unwrap_or("").trim().to_string();
             settings.proxy_url = if trimmed.is_empty() { None } else { Some(trimmed) };
+        }
+        if let Some(sync_flag) = args
+            .get("syncTasksToCalendar")
+            .or_else(|| args.get("sync_tasks_to_calendar"))
+            .and_then(Value::as_bool)
+        {
+            settings.sync_tasks_to_calendar = sync_flag;
         }
         settings.save(&self.data_dir)?;
 
@@ -603,6 +687,7 @@ fn tool_definitions() -> Value {
                     "dailyDir": { "type": "string", "description": "自定义 Markdown 任务目录路径（留空恢复插件默认目录）" },
                     "calendarAccount": { "type": "string", "description": "可选日历标签（默认 primary）" },
                     "proxyUrl": { "type": "string", "description": "可选代理地址（如 http://127.0.0.1:7890；填 direct 禁用代理；留空自动探测）" },
+                    "syncTasksToCalendar": { "type": "boolean", "description": "是否自动把每日任务增/核销/删同步为 Google Calendar 全天日程（默认 true）" },
                     "disconnectCalendar": { "type": "boolean", "description": "设为 true 可清除本地 Google Calendar 授权令牌" }
                 }
             }
